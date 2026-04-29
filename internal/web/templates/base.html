@@ -1,0 +1,28 @@
+{{/*
+  Base layout — every page extends this. Uses html/template's "block"
+  feature: a child template defines `content`, this layout slots it in.
+  html/template auto-escapes everything, so we get XSS-safe output for
+  free as long as we don't manually mark strings as `template.HTML`.
+*/}}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>{{block "title" .}}Go Repo Stats{{end}}</title>
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="/">⚡ go-from-zero</a>
+    <span class="tag">Day 24 · GitHub Repo Stats</span>
+  </header>
+  <main class="container">
+    {{block "content" .}}{{end}}
+  </main>
+  <footer class="footer">
+    <span>Built in Go — net/http + html/template, no frameworks.</span>
+    <a href="https://github.com/dev48v/go-from-zero" target="_blank" rel="noopener">Source on GitHub →</a>
+  </footer>
+</body>
+</html>

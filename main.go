@@ -1,49 +1,58 @@
-// STEP 1 — A tiny HTTP server.
+// STEP 4 — Compose the GitHub client + web server.
 //
-// Goal of this commit: prove the toolchain works end-to-end (build, run,
-// curl) before we add ANY feature. Every later step stacks on top of this
-// one without rewriting it.
+// main.go now does three things and nothing else:
+//   1. read config from env
+//   2. construct dependencies (logger, github client, web.Server)
+//   3. start the HTTP server
 //
-// Why net/http and not a framework (gin, echo, fiber)?
-//   - Stdlib `net/http` is production-grade. Heroku, Caddy, Kubernetes
-//     control planes — all use it directly.
-//   - Zero deps means `go.sum` stays empty until we genuinely need a lib.
-//   - The router we use later (ServeMux) gained method-aware patterns in
-//     Go 1.22, so for a CRUD-shaped app we no longer need a third party.
+// Anything more (handlers, templates) lives under internal/. Keeping
+// main thin makes it trivial to swap out — e.g. add a CLI subcommand,
+// or run as an AWS Lambda handler.
 package main
 
 import (
-	"log/slog" // stdlib structured logger (Go 1.21+) — JSON-friendly
+	"log/slog"
 	"net/http"
 	"os"
+	"time"
+
+	"github.com/dev48v/go-from-zero/internal/github"
+	"github.com/dev48v/go-from-zero/internal/web"
 )
 
 func main() {
-	// `slog` writes structured key/value logs. Render/Fly/Railway parse
-	// these as JSON automatically when we switch the handler later.
 	log := slog.New(slog.NewTextHandler(os.Stdout, nil))
 
-	mux := http.NewServeMux()
+	// GITHUB_TOKEN is optional. Anonymous calls give us 60 req/hr,
+	// which is enough to demo the app. Token raises that to 5000/hr.
+	gh := github.New(os.Getenv("GITHUB_TOKEN"))
 
-	// One route for now: GET / → "ok". Health-check shaped on purpose so
-	// platform load balancers can poke it without a special endpoint.
-	mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		_, _ = w.Write([]byte("ok — go-from-zero day 24\n"))
-	})
+	srv, err := web.New(gh, log)
+	if err != nil {
+		log.Error("init web server", "err", err)
+		os.Exit(1)
+	}
 
-	// PORT is set by every PaaS (Render, Fly, Railway, Heroku). Default to
-	// 8080 locally so `docker run -p 8080:8080` and `go run .` both work.
 	port := os.Getenv("PORT")
 	if port == "" {
 		port = "8080"
 	}
 	addr := ":" + port
 
+	// Build an http.Server explicitly so we can set sane timeouts.
+	// Defaults are zero (no timeout), which lets a slow client tie up
+	// a connection forever — a small but real DoS vector.
+	httpServer := &http.Server{
+		Addr:              addr,
+		Handler:           srv.Handler(),
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       15 * time.Second,
+		WriteTimeout:      30 * time.Second, // GitHub upstream calls take a few seconds
+		IdleTimeout:       60 * time.Second,
+	}
+
 	log.Info("server starting", "addr", addr)
-	// `ListenAndServe` blocks. If it returns, something went wrong — log
-	// and exit non-zero so the supervisor (Docker, systemd) restarts us.
-	if err := http.ListenAndServe(addr, mux); err != nil {
+	if err := httpServer.ListenAndServe(); err != nil {
 		log.Error("server failed", "err", err)
 		os.Exit(1)
 	}

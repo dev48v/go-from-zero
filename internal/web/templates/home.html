@@ -1,0 +1,37 @@
+{{define "title"}}Go Repo Stats — search a GitHub repo{{end}}
+
+{{define "content"}}
+<section class="hero">
+  <h1>Stats for any <span class="accent">GitHub</span> repo</h1>
+  <p class="lead">
+    Type <code>owner/repo</code> and get stars, forks, language, top
+    contributors, recent commits and releases. Built from zero in Go
+    using only the standard library — no client SDK, no template engine
+    libraries, no router framework.
+  </p>
+
+  {{/* GET-form so the URL is shareable: /repo?q=owner/repo */}}
+  <form action="/repo" method="get" class="search">
+    <input
+      type="text"
+      name="q"
+      required
+      autofocus
+      placeholder="e.g. golang/go"
+      value="{{.Query}}"
+      pattern="^[\w\.\-]+\/[\w\.\-]+$"
+      title="Use the form owner/repo, e.g. golang/go" />
+    <button type="submit">Look up</button>
+  </form>
+
+  {{if .Error}}<p class="error">{{.Error}}</p>{{end}}
+
+  <div class="examples">
+    <span>Try:</span>
+    <a href="/repo?q=golang/go">golang/go</a>
+    <a href="/repo?q=torvalds/linux">torvalds/linux</a>
+    <a href="/repo?q=facebook/react">facebook/react</a>
+    <a href="/repo?q=dev48v/go-from-zero">dev48v/go-from-zero</a>
+  </div>
+</section>
+{{end}}
