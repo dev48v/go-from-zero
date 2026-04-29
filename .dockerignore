@@ -1,0 +1,12 @@
+# Keep the build context lean — nothing here is needed inside the image.
+.git
+.gitignore
+.idea
+.vscode
+README.md
+LINKEDIN.md
+linkedin-image.html
+*.md
+bin/
+dist/
+.env

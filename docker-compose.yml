@@ -1,0 +1,22 @@
+# STEP 2 — Local one-command bring-up.
+#
+# `docker compose up` is the single command anyone cloning this repo
+# should need. It builds the image and starts the server on :8080. No
+# host Go install required — that's the whole point of the docker-only
+# workflow used across this from-zero series.
+
+services:
+  server:
+    build: .
+    container_name: go-from-zero
+    ports:
+      # host:container. Match Render's default so `localhost:8080`
+      # behaves exactly like the deployed URL.
+      - "8080:8080"
+    environment:
+      # Optional: a personal access token raises the GitHub API rate
+      # limit from 60/hr (anonymous) to 5000/hr. Read from a local .env
+      # if present; the app works without it.
+      GITHUB_TOKEN: ${GITHUB_TOKEN:-}
+      PORT: "8080"
+    restart: unless-stopped
