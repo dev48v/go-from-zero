@@ -1,0 +1,24 @@
+# Render Blueprint — one file describes the whole deploy.
+# Push this repo to GitHub, point Render at it, and the dashboard reads
+# this file to provision the service. No clicking through the UI.
+#
+# Free tier:
+#   - 750 hours/month included
+#   - service spins down after 15 min idle (~50 s cold start)
+#   - 512 MB RAM, 0.1 vCPU — fine for a Go binary
+services:
+  - type: web
+    name: go-from-zero
+    runtime: docker
+    plan: free
+    region: oregon
+    autoDeploy: true
+    healthCheckPath: /healthz
+    envVars:
+      # Render injects $PORT (10000 by default). main.go reads it.
+      - key: PORT
+        value: "10000"
+      # Optional but recommended — set this in the Render dashboard
+      # (Environment → Secret) instead of committing it.
+      - key: GITHUB_TOKEN
+        sync: false
