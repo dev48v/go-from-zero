@@ -1,0 +1,18 @@
+# Compiled binaries — produced by `go build` and never committed
+/bin/
+/dist/
+*.exe
+
+# Go test + coverage artefacts
+*.test
+*.out
+coverage.txt
+
+# Editor / OS files
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Local env file with optional GITHUB_TOKEN — keep secrets out of git
+.env
