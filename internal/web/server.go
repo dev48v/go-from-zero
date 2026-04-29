@@ -13,9 +13,15 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"time"
 
+	"github.com/dev48v/go-from-zero/internal/cache"
 	"github.com/dev48v/go-from-zero/internal/github"
 )
+
+// cacheTTL — short enough that displayed star counts feel "live",
+// long enough that hammer-refreshing one repo doesn't burn 60 quota.
+const cacheTTL = 5 * time.Minute
 
 // `go:embed` walks the directory at compile time and bakes the files
 // into the binary. The deployed image therefore needs zero filesystem
@@ -36,6 +42,13 @@ type Server struct {
 	gh        *github.Client
 	templates *template.Template
 	log       *slog.Logger
+
+	// One cache per response shape. Keys are owner/repo strings.
+	// Separate caches keep the generics simple — no boxing into `any`.
+	repoCache         *cache.Cache[*github.Repo]
+	contributorsCache *cache.Cache[[]github.Contributor]
+	commitsCache      *cache.Cache[[]github.Commit]
+	releasesCache     *cache.Cache[[]github.Release]
 }
 
 // New parses templates once at startup and returns a ready-to-serve
@@ -46,7 +59,15 @@ func New(gh *github.Client, log *slog.Logger) (*Server, error) {
 	if err != nil {
 		return nil, fmt.Errorf("parse templates: %w", err)
 	}
-	return &Server{gh: gh, templates: tpl, log: log}, nil
+	return &Server{
+		gh:                gh,
+		templates:         tpl,
+		log:               log,
+		repoCache:         cache.New[*github.Repo](cacheTTL),
+		contributorsCache: cache.New[[]github.Contributor](cacheTTL),
+		commitsCache:      cache.New[[]github.Commit](cacheTTL),
+		releasesCache:     cache.New[[]github.Release](cacheTTL),
+	}, nil
 }
 
 // Handler is the only function main.go cares about. We hand it to
@@ -110,18 +131,24 @@ func (s *Server) repo(w http.ResponseWriter, r *http.Request) {
 	}
 
 	ctx := r.Context()
+	key := owner + "/" + repoName
 
-	// Required call. If this 404s, render the home page with an error
-	// instead of doing three more round-trips that will also fail.
-	repoData, err := s.gh.GetRepo(ctx, owner, repoName)
-	if err != nil {
-		s.renderHomeWithError(w, q, friendly(err))
-		return
+	// STEP 7 — cache check. We try cache first; on miss we hit GitHub
+	// and Set on success. Cache is per-shape, keyed by `owner/repo`.
+	repoData, ok := s.repoCache.Get(key)
+	if !ok {
+		fetched, err := s.gh.GetRepo(ctx, owner, repoName)
+		if err != nil {
+			s.renderHomeWithError(w, q, friendly(err))
+			return
+		}
+		s.repoCache.Set(key, fetched)
+		repoData = fetched
 	}
 
-	// Concurrent fan-out. Each goroutine writes into its own variable
-	// — no shared mutation, so no mutex needed. The WaitGroup just
-	// signals "all three done" to the main goroutine.
+	// Concurrent fan-out for the three optional fetches. Each goroutine
+	// either returns from cache or hits GitHub then populates the
+	// cache. WaitGroup signals all-done.
 	var (
 		contributors []github.Contributor
 		commits      []github.Commit
@@ -132,31 +159,46 @@ func (s *Server) repo(w http.ResponseWriter, r *http.Request) {
 
 	go func() {
 		defer wg.Done()
+		if v, hit := s.contributorsCache.Get(key); hit {
+			contributors = v
+			return
+		}
 		c, err := s.gh.ListContributors(ctx, owner, repoName, 10)
 		if err != nil {
 			s.log.Warn("contributors fetch failed", "err", err)
 			return
 		}
+		s.contributorsCache.Set(key, c)
 		contributors = c
 	}()
 
 	go func() {
 		defer wg.Done()
+		if v, hit := s.commitsCache.Get(key); hit {
+			commits = v
+			return
+		}
 		c, err := s.gh.ListCommits(ctx, owner, repoName, 10)
 		if err != nil {
 			s.log.Warn("commits fetch failed", "err", err)
 			return
 		}
+		s.commitsCache.Set(key, c)
 		commits = c
 	}()
 
 	go func() {
 		defer wg.Done()
+		if v, hit := s.releasesCache.Get(key); hit {
+			releases = v
+			return
+		}
 		rl, err := s.gh.ListReleases(ctx, owner, repoName, 5)
 		if err != nil {
 			s.log.Warn("releases fetch failed", "err", err)
 			return
 		}
+		s.releasesCache.Set(key, rl)
 		releases = rl
 	}()
 
