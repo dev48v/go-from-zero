@@ -41,7 +41,7 @@ type Server struct {
 // *Server. Parsing on every request is a classic Go beginner mistake —
 // fine in dev, painful at scale.
 func New(gh *github.Client, log *slog.Logger) (*Server, error) {
-	tpl, err := template.ParseFS(templateFS, "templates/*.html")
+	tpl, err := template.New("").Funcs(templateFuncs()).ParseFS(templateFS, "templates/*.html")
 	if err != nil {
 		return nil, fmt.Errorf("parse templates: %w", err)
 	}
@@ -83,10 +83,76 @@ func (s *Server) health(w http.ResponseWriter, _ *http.Request) {
 	_, _ = w.Write([]byte("ok"))
 }
 
-// repo is fleshed out in Step 5. Shipping it as a stub here avoids a
-// 404 if a curious user hits /repo before that commit lands.
-func (s *Server) repo(w http.ResponseWriter, _ *http.Request) {
-	http.Error(w, "repo handler arrives in Step 5", http.StatusNotImplemented)
+// repo handles GET /repo?q=owner/repo. Sequential fetch in Step 5;
+// Step 6 swaps to concurrent goroutines. We keep the data-shape stable
+// across both so the template doesn't change.
+func (s *Server) repo(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query().Get("q")
+	owner, repoName, err := parseQuery(q)
+	if err != nil {
+		s.renderHomeWithError(w, q, err.Error())
+		return
+	}
+
+	ctx := r.Context()
+
+	repoData, err := s.gh.GetRepo(ctx, owner, repoName)
+	if err != nil {
+		s.renderHomeWithError(w, q, friendly(err))
+		return
+	}
+	contributors, err := s.gh.ListContributors(ctx, owner, repoName, 10)
+	if err != nil {
+		s.log.Warn("contributors fetch failed", "err", err)
+		// Non-fatal: we still render the page with a partial dataset.
+	}
+	commits, err := s.gh.ListCommits(ctx, owner, repoName, 10)
+	if err != nil {
+		s.log.Warn("commits fetch failed", "err", err)
+	}
+	releases, err := s.gh.ListReleases(ctx, owner, repoName, 5)
+	if err != nil {
+		s.log.Warn("releases fetch failed", "err", err)
+	}
+
+	type repoData_ struct {
+		Repo         *github.Repo
+		Contributors []github.Contributor
+		Commits      []github.Commit
+		Releases     []github.Release
+	}
+	s.render(w, "repo.html", repoData_{
+		Repo:         repoData,
+		Contributors: contributors,
+		Commits:      commits,
+		Releases:     releases,
+	})
+}
+
+// renderHomeWithError re-renders the home page populated with the
+// user's last query and an error banner. Cheaper than a full redirect
+// to / and keeps form state.
+func (s *Server) renderHomeWithError(w http.ResponseWriter, query, msg string) {
+	type homeData struct {
+		Query string
+		Error string
+	}
+	s.render(w, "home.html", homeData{Query: query, Error: msg})
+}
+
+// friendly converts a github.* error into a UI-safe message. We never
+// surface raw error strings (could contain stack traces, URLs).
+func friendly(err error) string {
+	if errors.Is(err, github.ErrNotFound) {
+		return "Repository not found. Check the spelling and try again."
+	}
+	var rl *github.ErrRateLimited
+	if errors.As(err, &rl) {
+		return fmt.Sprintf("GitHub API rate limit hit. Resets at %s. Set GITHUB_TOKEN to raise the limit to 5000/hr.",
+			rl.Reset.Format("15:04 MST"),
+		)
+	}
+	return "Could not reach GitHub right now. Please try again."
 }
 
 // render writes a page using the base layout. We always execute

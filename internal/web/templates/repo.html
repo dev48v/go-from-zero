@@ -1,0 +1,84 @@
+{{define "title"}}{{.Repo.FullName}} — Go Repo Stats{{end}}
+
+{{define "content"}}
+{{/*
+  All values are auto-escaped by html/template. The .Number values are
+  ints, so we get safe coercion to text. URLs come from the GitHub
+  payload — html/template's URL-context escapers run on `href` attrs.
+*/}}
+<section class="repo-header">
+  <h1>
+    <a href="{{.Repo.HTMLURL}}" target="_blank" rel="noopener">{{.Repo.FullName}}</a>
+  </h1>
+  {{if .Repo.Description}}<p class="desc">{{.Repo.Description}}</p>{{end}}
+  <div class="topics">
+    {{if .Repo.Language}}<span class="topic">⚙ {{.Repo.Language}}</span>{{end}}
+    {{if .Repo.License}}<span class="topic">📜 {{.Repo.License.SPDX}}</span>{{end}}
+    {{if .Repo.Archived}}<span class="topic">📦 archived</span>{{end}}
+    {{if .Repo.Fork}}<span class="topic">🍴 fork</span>{{end}}
+    {{range .Repo.Topics}}<span class="topic">#{{.}}</span>{{end}}
+  </div>
+</section>
+
+<div class="stats-grid">
+  <div class="stat"><div class="num">{{.Repo.Stars | num}}</div><div class="label">⭐ Stars</div></div>
+  <div class="stat"><div class="num">{{.Repo.Forks | num}}</div><div class="label">🍴 Forks</div></div>
+  <div class="stat"><div class="num">{{.Repo.Watchers | num}}</div><div class="label">👀 Watchers</div></div>
+  <div class="stat"><div class="num">{{.Repo.OpenIssues | num}}</div><div class="label">🐛 Open issues</div></div>
+  <div class="stat"><div class="num">{{kb .Repo.Size}}</div><div class="label">💾 Repo size</div></div>
+  <div class="stat"><div class="num">{{age .Repo.CreatedAt}}</div><div class="label">📅 Age</div></div>
+</div>
+
+<section class="section">
+  <h2>👥 Top contributors</h2>
+  {{if .Contributors}}
+  <div class="contributors">
+    {{range .Contributors}}
+    <div class="contributor">
+      <img src="{{.AvatarURL}}" alt="{{.Login}} avatar" loading="lazy" />
+      <div>
+        <a href="{{.HTMLURL}}" target="_blank" rel="noopener">{{.Login}}</a>
+        <small>{{.Contributions | num}} commits</small>
+      </div>
+    </div>
+    {{end}}
+  </div>
+  {{else}}<p class="lead">No contributor data available.</p>{{end}}
+</section>
+
+<section class="section">
+  <h2>📝 Recent commits</h2>
+  {{if .Commits}}
+  <ul class="list">
+    {{range .Commits}}
+    <li>
+      <div class="left">
+        <a href="{{.HTMLURL}}" target="_blank" rel="noopener">{{firstLine .Message}}</a>
+        <small>{{.AuthorName}} · {{shortSHA .SHA}}</small>
+      </div>
+      <div class="right">{{relTime .Date}}</div>
+    </li>
+    {{end}}
+  </ul>
+  {{else}}<p class="lead">No commit data available.</p>{{end}}
+</section>
+
+<section class="section">
+  <h2>🚀 Recent releases</h2>
+  {{if .Releases}}
+  <ul class="list">
+    {{range .Releases}}
+    <li>
+      <div class="left">
+        <a href="{{.HTMLURL}}" target="_blank" rel="noopener">{{.Name}}</a>
+        <small>{{.TagName}}{{if .Prerelease}} · pre-release{{end}}</small>
+      </div>
+      <div class="right">{{relTime .PublishedAt}}</div>
+    </li>
+    {{end}}
+  </ul>
+  {{else}}<p class="lead">No releases yet.</p>{{end}}
+</section>
+
+<p style="margin-top:24px"><a href="/" style="color:var(--accent-bright); text-decoration:none;">← Look up another repo</a></p>
+{{end}}
