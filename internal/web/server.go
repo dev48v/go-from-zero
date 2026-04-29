@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync"
 
 	"github.com/dev48v/go-from-zero/internal/github"
 )
@@ -83,9 +84,23 @@ func (s *Server) health(w http.ResponseWriter, _ *http.Request) {
 	_, _ = w.Write([]byte("ok"))
 }
 
-// repo handles GET /repo?q=owner/repo. Sequential fetch in Step 5;
-// Step 6 swaps to concurrent goroutines. We keep the data-shape stable
-// across both so the template doesn't change.
+// repo handles GET /repo?q=owner/repo.
+//
+// STEP 6 — concurrent fetch.
+//
+// Sequential (Step 5): repo + contributors + commits + releases ran
+// back-to-back, so total latency = sum of four GitHub round-trips
+// (~2.0 s typical).
+//
+// Concurrent: we fetch the *required* repo first (no point fetching
+// commits if the repo is 404), then fan-out the three optional
+// endpoints in parallel via goroutines. Total latency drops to
+// max(contributors, commits, releases) ≈ 0.6 s.
+//
+// We use sync.WaitGroup directly instead of golang.org/x/sync/errgroup
+// because (a) errgroup is one more dep and (b) we don't actually want
+// to cancel sibling fetches when one fails — partial data is better
+// than no data.
 func (s *Server) repo(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query().Get("q")
 	owner, repoName, err := parseQuery(q)
@@ -96,24 +111,56 @@ func (s *Server) repo(w http.ResponseWriter, r *http.Request) {
 
 	ctx := r.Context()
 
+	// Required call. If this 404s, render the home page with an error
+	// instead of doing three more round-trips that will also fail.
 	repoData, err := s.gh.GetRepo(ctx, owner, repoName)
 	if err != nil {
 		s.renderHomeWithError(w, q, friendly(err))
 		return
 	}
-	contributors, err := s.gh.ListContributors(ctx, owner, repoName, 10)
-	if err != nil {
-		s.log.Warn("contributors fetch failed", "err", err)
-		// Non-fatal: we still render the page with a partial dataset.
-	}
-	commits, err := s.gh.ListCommits(ctx, owner, repoName, 10)
-	if err != nil {
-		s.log.Warn("commits fetch failed", "err", err)
-	}
-	releases, err := s.gh.ListReleases(ctx, owner, repoName, 5)
-	if err != nil {
-		s.log.Warn("releases fetch failed", "err", err)
-	}
+
+	// Concurrent fan-out. Each goroutine writes into its own variable
+	// — no shared mutation, so no mutex needed. The WaitGroup just
+	// signals "all three done" to the main goroutine.
+	var (
+		contributors []github.Contributor
+		commits      []github.Commit
+		releases     []github.Release
+		wg           sync.WaitGroup
+	)
+	wg.Add(3)
+
+	go func() {
+		defer wg.Done()
+		c, err := s.gh.ListContributors(ctx, owner, repoName, 10)
+		if err != nil {
+			s.log.Warn("contributors fetch failed", "err", err)
+			return
+		}
+		contributors = c
+	}()
+
+	go func() {
+		defer wg.Done()
+		c, err := s.gh.ListCommits(ctx, owner, repoName, 10)
+		if err != nil {
+			s.log.Warn("commits fetch failed", "err", err)
+			return
+		}
+		commits = c
+	}()
+
+	go func() {
+		defer wg.Done()
+		rl, err := s.gh.ListReleases(ctx, owner, repoName, 5)
+		if err != nil {
+			s.log.Warn("releases fetch failed", "err", err)
+			return
+		}
+		releases = rl
+	}()
+
+	wg.Wait()
 
 	type repoData_ struct {
 		Repo         *github.Repo
